@@ -1,12 +1,12 @@
 # Splunk SIEM Threat Detection Lab
 
-A home SOC lab that simulates a full attack chain from a Kali Linux VM against a Windows 11 host, then detects each stage in Splunk Enterprise using Sysmon telemetry. Detections are mapped to MITRE ATT&CK, visualised in a five-panel dashboard, and enriched automatically by a Python script that queries the Splunk REST API and VirusTotal.
+A home SOC lab that simulates a full attack chain from a Kali Linux VM against a Windows 11 host, then detects each stage in Splunk Enterprise using Sysmon telemetry. Detections are mapped to MITRE ATT&CK, visualised in a five-panel dashboard, and enriched on demand by a Python script that queries the Splunk REST API and VirusTotal.
 
 | Attack stage | Technique | Detection signal | Events |
 |---|---|---|---|
-| Port scan (Nmap) | T1046 | Sysmon EventCode 3 volume spike | 1,103 |
-| SMB brute force (Hydra, PowerShell) | T1110 | Security EventCode 4625 by account | 262 Hydra attempts |
-| Reverse shell (SET + Metasploit) | T1204.002, T1571 | `hello.exe` process creation and outbound connection to port 4444 | 3,544 |
+| Port scan (Nmap) | T1046 | Sysmon EventCode 3 volume spike | ~200/hr spike vs 0–100 baseline |
+| SMB brute force (Hydra, PowerShell) | T1110 | Security EventCode 4625 by account | 262 attempts sent; local test captured |
+| Reverse shell (SET + Metasploit) | T1204.002, T1571 | `hello.exe` process creation and outbound connection to port 4444 | 14 sessions |
 | Credential dumping (Mimikatz) | T1003.001 | Sysmon EventCode 1 with `OriginalFileName=mimikatz.exe` | 9 |
 
 ---
@@ -98,7 +98,7 @@ The Kali VM has two adapters: NAT (`10.0.2.15`) for updates and host-only (`192.
 sudo nmap -A -T4 -p- 192.168.56.1
 ```
 
-A full TCP sweep generated 1,103 Sysmon network-connection events, visible as a single spike on the timeline.
+Sysmon logged 1,103 network-connection events over the 24-hour window. The scan appears as a spike of roughly 200 events per hour against a baseline of 0–100. Most baseline traffic comes from other processes on the host, so this is a volume indicator rather than a scan-specific detection; a production rule would add a threshold on distinct destination ports per source.
 
 ```spl
 index=main source="*Sysmon*" EventCode=3
@@ -109,7 +109,7 @@ index=main source="*Sysmon*" EventCode=3
 
 ### 2. Credential access: SMB brute force (T1110)
 
-Hydra ran 262 SMB authentication attempts against port 445, and a PowerShell loop generated further failures under the account name `Hacker`:
+Hydra sent 262 SMB authentication attempts against port 445. The screenshots capture the failed logons from a local PowerShell loop under the account name `Hacker`; re-running Hydra with Security auditing enabled is listed under next steps:
 
 ```powershell
 1..10 | ForEach-Object { net use \\localhost\c$ /user:Hacker "FakePassword" 2>$null }
@@ -128,7 +128,7 @@ index=* source="*Security*" EventCode=4625
 
 SET generated a Meterpreter reverse TCP payload, Apache on Kali served it as `hello.exe`, and a Metasploit handler on port 4444 received 14 sessions once it ran on the host (`whoami` returned the local user).
 
-Sysmon recorded 3,544 related events. The key signal is `hello.exe` opening an outbound connection to `192.168.56.101:4444`:
+The key signal is `hello.exe` opening an outbound connection to `192.168.56.101:4444`:
 
 ```spl
 index=main source="WinEventLog:Microsoft-Windows-Sysmon/Operational" DestinationPort=4444
